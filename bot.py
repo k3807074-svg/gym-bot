@@ -1,11 +1,17 @@
 import asyncio
 import sqlite3
+import os
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.filters import CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
+
+# Railway автоматически подставит путь к диску, если вы создали Volume (папку)
+# Если Volume нет, используется текущая папка
+DB_PATH = os.getenv("RAILWAY_VOLUME_MOUNT_PATH", ".")
+DB_FILE = os.path.join(DB_PATH, "gym.db")
 
 BOT_TOKEN = "9096655685:AAEHfrNVxhY-2t61P0jXQfPNqMO_0UdnkXE"
 
@@ -14,8 +20,8 @@ dp = Dispatcher(storage=MemoryStorage())
 router = Router()
 dp.include_router(router)
 
-# Используем SQLite (работает без сервера)
-conn = sqlite3.connect("gym.db", check_same_thread=False)
+# Создаем/подключаем базу
+conn = sqlite3.connect(DB_FILE, check_same_thread=False)
 cur = conn.cursor()
 cur.execute("""CREATE TABLE IF NOT EXISTS exercises (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, name TEXT)""")
 cur.execute("""CREATE TABLE IF NOT EXISTS records (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, exercise_id INTEGER, date TEXT, sets TEXT)""")
