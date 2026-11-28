@@ -8,6 +8,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
 
+# ТОКЕН СТАРОГО БОТА (ТРЕНАЖЕР)
 BOT_TOKEN = "9096655685:AAEHfrNVxhY-2t61P0jXQfPNqMO_0UdnkXE"
 
 DB_PATH = os.getenv("RAILWAY_VOLUME_MOUNT_PATH", ".")
@@ -25,7 +26,6 @@ cur.execute("""CREATE TABLE IF NOT EXISTS exercises (id INTEGER PRIMARY KEY AUTO
 cur.execute("""CREATE TABLE IF NOT EXISTS records (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, exercise_id INTEGER, date TEXT, sets TEXT)""")
 conn.commit()
 
-# Хранилище для ID сообщений
 msg_storage = {}
 
 class Form(StatesGroup):
@@ -45,12 +45,10 @@ def main_menu_kb():
 def back_kb(target="main"):
     return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="← назад", callback_data=f"back_{target}")]])
 
-# Функция безопасного редактирования (вместо удаления)
 async def safe_edit(call: CallbackQuery, text: str, reply_markup=None):
     try:
         await call.message.edit_text(text, reply_markup=reply_markup)
     except Exception:
-        # Если отредактировать нельзя (сообщение слишком старое), удаляем и шлем новое
         try:
             await call.message.delete()
         except Exception:
@@ -67,9 +65,9 @@ async def start(message: Message, state: FSMContext):
 @router.callback_query(F.data == "instruction")
 async def instruction(call: CallbackQuery):
     text = (
-        "Привет! Этот бот нужен для записи твоих подходов и количества повторений.\n\n"
+        "Привет! Этот бот нужен для записи твоих подходов, количества повторений и веса.\n\n"
         "Сначала добавь упражнения в список. Вернись в меню кнопкой «← назад» и нажми «Начать тренировку».\n\n"
-        "Выбери упражнение из списка, укажи дату в формате «хх.хх.хххх». Затем записывай подходы в формате «номер/повторения» (например, 1/14).\n\n"
+        "Выбери упражнение из списка, укажи дату в формате «хх.хх.хххх». Затем записывай подходы в формате «номер подхода/повторения/вес» (например, 1/14/23).\n\n"
         "После нажми «Сохранить» — записи попадут в память.\n\n"
         "Чтобы посмотреть записи, нажми «Память» и выбери период.\n\n"
         "Желаю успехов на тренировках!"
@@ -102,12 +100,9 @@ async def save_ex_name(message: Message, state: FSMContext):
     name = message.text.strip()
     cur.execute("INSERT INTO exercises (user_id, name) VALUES (?, ?)", (uid, name))
     conn.commit()
-    
-    # Удаляем сообщение пользователя с названием
     try: await message.delete()
     except: pass
     
-    # Удаляем старое сообщение бота и отправляем новое (так как мы не можем отредактировать сообщение, которое уже не является кнопочным)
     try: await bot.delete_message(message.chat.id, msg_storage.get(uid))
     except: pass
     
@@ -193,7 +188,6 @@ async def process_date(message: Message, state: FSMContext):
     buttons = [[InlineKeyboardButton(text=name, callback_data=f"pick_{eid}")] for eid, name in rows]
     buttons.append([InlineKeyboardButton(text="← назад", callback_data="back_main")])
     
-    # Удаляем старое сообщение бота и отправляем новое (плавно)
     try: await bot.delete_message(message.chat.id, msg_storage.get(uid))
     except: pass
     msg = await message.answer("Выберите упражнение...", reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
@@ -222,17 +216,19 @@ async def pick_exercise(call: CallbackQuery, state: FSMContext):
         existing_text = "Ваши прошлые записи за эту дату:\n" + "\n".join(lines) + "\n\n"
     
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="← назад", callback_data="back_to_ex_list")]])
-    await safe_edit(call, f"{existing_text}Укажите количество повторений и какой это подход через «/» (пример: 1/14)", kb)
+    await safe_edit(call, f"{existing_text}Укажите количество повторений, подход и вес через «/» (пример: 1/14/23)", kb)
     await state.set_state(Form.waiting_set)
 
 @router.message(Form.waiting_set)
 async def process_set(message: Message, state: FSMContext):
     uid = message.from_user.id
     text = message.text.strip()
-    if "/" not in text:
-        await message.answer("Формат должен быть: подход/повторения (например, 1/14)")
-        return
     
+    # Проверяем формат (должно быть 2 слэша для 3 чисел)
+    if text.count("/") != 2:
+        await message.answer("Неверный формат. Нужно ввести три числа через слэш (подход/повторения/вес). Например: 1/14/23")
+        return
+        
     user_data = await state.get_data()
     sets = user_data.get("sets", [])
     sets.append(text)
@@ -262,7 +258,6 @@ async def process_set(message: Message, state: FSMContext):
         [InlineKeyboardButton(text="← назад", callback_data="back_to_ex_list")]
     ])
     
-    # Удаляем старое сообщение бота, отправляем новое
     try: await bot.delete_message(message.chat.id, msg_storage.get(uid))
     except: pass
     msg = await message.answer(f"Упражнение: {ex_name}\n\n{sets_text}", reply_markup=kb)
