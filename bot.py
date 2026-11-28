@@ -8,7 +8,6 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
 
-# ТОКЕН СТАРОГО БОТА (ТРЕНАЖЕР)
 BOT_TOKEN = "9096655685:AAEHfrNVxhY-2t61P0jXQfPNqMO_0UdnkXE"
 
 DB_PATH = os.getenv("RAILWAY_VOLUME_MOUNT_PATH", ".")
@@ -56,6 +55,34 @@ async def safe_edit(call: CallbackQuery, text: str, reply_markup=None):
         msg = await call.message.answer(text, reply_markup=reply_markup)
         msg_storage[call.from_user.id] = msg.message_id
 
+def format_table(date, records_for_date):
+    # Заголовок таблицы
+    text = f"📅 **{date}**\n\n"
+    text += "```\n"
+    text += f"{'Упражнение':<12} | {'Подх':<4} | {'Повт':<4} | {'Вес':<4}\n"
+    text += "-" * 34 + "\n"
+    
+    for ex_name, sets_str in records_for_date:
+        # Разбиваем подходы для этого упражнения
+        sets_list = sets_str.split("|")
+        
+        # Ограничиваем длину названия упражнения для красоты
+        short_name = ex_name[:11] 
+        
+        first_set = True
+        for s in sets_list:
+            parts = s.split("/")
+            if len(parts) == 3:
+                approach, reps, weight = parts
+                # Если это не первый подход упражнения, название не пишем
+                name_col = short_name if first_set else ""
+                text += f"{name_col:<12} | {approach:<4} | {reps:<4} | {weight:<4}\n"
+                first_set = False
+        text += "-" * 34 + "\n"
+        
+    text += "```"
+    return text
+
 @router.message(CommandStart())
 async def start(message: Message, state: FSMContext):
     await state.clear()
@@ -67,9 +94,9 @@ async def instruction(call: CallbackQuery):
     text = (
         "Привет! Этот бот нужен для записи твоих подходов, количества повторений и веса.\n\n"
         "Сначала добавь упражнения в список. Вернись в меню кнопкой «← назад» и нажми «Начать тренировку».\n\n"
-        "Выбери упражнение из списка, укажи дату в формате «хх.хх.хххх». Затем записывай подходы в формате «номер подхода/повторения/вес» (например, 1/14/23).\n\n"
-        "После нажми «Сохранить» — записи попадут в память.\n\n"
-        "Чтобы посмотреть записи, нажми «Память» и выбери период.\n\n"
+        "Выбери упражнение, укажи дату «хх.хх.хххх». Затем записывай подходы в формате «подход/повторения/вес» (например, 1/14/23).\n\n"
+        "После нажми «Сохранить».\n\n"
+        "Чтобы посмотреть записи, нажми «Память». Бот покажет красивую таблицу по дням.\n\n"
         "Желаю успехов на тренировках!"
     )
     await safe_edit(call, text, back_kb("main"))
@@ -216,7 +243,7 @@ async def pick_exercise(call: CallbackQuery, state: FSMContext):
         existing_text = "Ваши прошлые записи за эту дату:\n" + "\n".join(lines) + "\n\n"
     
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="← назад", callback_data="back_to_ex_list")]])
-    await safe_edit(call, f"{existing_text}Укажите количество повторений, подход и вес через «/» (пример: 1/14/23)", kb)
+    await safe_edit(call, f"{existing_text}Укажите подход, повторения и вес через «/» (пример: 1/14/23)", kb)
     await state.set_state(Form.waiting_set)
 
 @router.message(Form.waiting_set)
@@ -224,9 +251,8 @@ async def process_set(message: Message, state: FSMContext):
     uid = message.from_user.id
     text = message.text.strip()
     
-    # Проверяем формат (должно быть 2 слэша для 3 чисел)
     if text.count("/") != 2:
-        await message.answer("Неверный формат. Нужно ввести три числа через слэш (подход/повторения/вес). Например: 1/14/23")
+        await message.answer("Неверный формат. Введите три числа через слэш (подход/повторения/вес). Например: 1/14/23")
         return
         
     user_data = await state.get_data()
@@ -316,6 +342,7 @@ async def memory(call: CallbackQuery, state: FSMContext):
     ])
     await safe_edit(call, "Выберите период, который вас интересует...", kb)
 
+# Обработка "За всё время" с таблицами
 @router.callback_query(F.data == "mem_all")
 async def mem_all(call: CallbackQuery):
     uid = call.from_user.id
@@ -323,29 +350,54 @@ async def mem_all(call: CallbackQuery):
     rows = cur.fetchall()
     if not rows:
         await safe_edit(call, "Записей нет.", back_kb("memory"))
-    else:
-        text = "".join([f"{date}\n{name} — {' | '.join(sets.split('|'))}\n\n" for date, name, sets in rows])
-        await safe_edit(call, text.strip(), back_kb("memory"))
+        return
+
+    # Группируем по датам
+    dates_dict = {}
+    for date, name, sets in rows:
+        if date not in dates_dict:
+            dates_dict[date] = []
+        dates_dict[date].append((name, sets))
+
+    # Формируем сообщение (может уйти на несколько частей из-за лимита телеграм 4096 символов)
+    full_text = ""
+    for date, records_list in dates_dict.items():
+        table_text = format_table(date, records_list)
+        if len(full_text) + len(table_text) > 4000:
+            await safe_edit(call, full_text.strip(), back_kb("memory"))
+            full_text = table_text + "\n\n"
+        else:
+            full_text += table_text + "\n\n"
+    
+    if full_text:
+        await safe_edit(call, full_text.strip(), back_kb("memory"))
 
 @router.callback_query(F.data == "mem_date")
 async def mem_date(call: CallbackQuery, state: FSMContext):
-    await safe_edit(call, "Укажите период дат в формате: «хх.хх.хххх - хх.хх.хххх»", back_kb("memory"))
+    await safe_edit(call, "Укажите дату (например, 28.11.2026) или период (28.11.2026 - 29.11.2026)", back_kb("memory"))
     await state.set_state(Form.waiting_period)
 
+# Обработка периода с таблицами
 @router.message(Form.waiting_period)
 async def process_period(message: Message, state: FSMContext):
     uid = message.from_user.id
     text = message.text.strip()
     try: await message.delete()
     except: pass
-    parts = text.split(" - ")
-    if len(parts) != 2:
-        msg = await message.answer("Неверный формат.", reply_markup=back_kb("memory"))
-        msg_storage[uid] = msg.message_id
-        await state.clear()
-        return
-    d1, d2 = parts[0].strip(), parts[1].strip()
-    cur.execute("""SELECT r.date, e.name, r.sets FROM records r JOIN exercises e ON r.exercise_id = e.id WHERE r.user_id=? AND r.date >= ? AND r.date <= ? ORDER BY r.date""", (uid, d1, d2))
+    
+    if " - " in text:
+        parts = text.split(" - ")
+        if len(parts) != 2:
+            msg = await message.answer("Неверный формат.", reply_markup=back_kb("memory"))
+            msg_storage[uid] = msg.message_id
+            await state.clear()
+            return
+        d1, d2 = parts[0].strip(), parts[1].strip()
+        cur.execute("""SELECT r.date, e.name, r.sets FROM records r JOIN exercises e ON r.exercise_id = e.id WHERE r.user_id=? AND r.date >= ? AND r.date <= ? ORDER BY r.date""", (uid, d1, d2))
+    else:
+        d1 = text
+        cur.execute("""SELECT r.date, e.name, r.sets FROM records r JOIN exercises e ON r.exercise_id = e.id WHERE r.user_id=? AND r.date = ? ORDER BY r.date""", (uid, d1))
+        
     rows = cur.fetchall()
     
     try: await bot.delete_message(message.chat.id, msg_storage.get(uid))
@@ -353,10 +405,30 @@ async def process_period(message: Message, state: FSMContext):
     
     if not rows:
         msg = await message.answer("Записей за этот период нет.", reply_markup=back_kb("memory"))
-    else:
-        out = "".join([f"{date}\n{name} — {' | '.join(sets.split('|'))}\n\n" for date, name, sets in rows])
-        msg = await message.answer(out.strip(), reply_markup=back_kb("memory"))
-    msg_storage[uid] = msg.message_id
+        msg_storage[uid] = msg.message_id
+        await state.clear()
+        return
+
+    dates_dict = {}
+    for date, name, sets in rows:
+        if date not in dates_dict:
+            dates_dict[date] = []
+        dates_dict[date].append((name, sets))
+
+    full_text = ""
+    for date, records_list in dates_dict.items():
+        table_text = format_table(date, records_list)
+        if len(full_text) + len(table_text) > 4000:
+            msg = await message.answer(full_text.strip(), reply_markup=back_kb("memory"))
+            msg_storage[uid] = msg.message_id
+            full_text = table_text + "\n\n"
+        else:
+            full_text += table_text + "\n\n"
+    
+    if full_text:
+        msg = await message.answer(full_text.strip(), reply_markup=back_kb("memory"))
+        msg_storage[uid] = msg.message_id
+    
     await state.clear()
 
 @router.callback_query(F.data == "back_memory")
