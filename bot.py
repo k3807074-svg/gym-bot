@@ -176,7 +176,7 @@ async def ask_delete_ex(call: CallbackQuery, state: FSMContext):
     try:
         eid = int(call.data.split("_")[1])
     except (IndexError, ValueError):
-        await safe_edit(call, "Ошибка. Открой список заново.", back_kb("add_menu"))
+        await show_ex_list(call, state)
         return
 
     cur.execute("SELECT name FROM exercises WHERE id=? AND user_id=?", (eid, uid))
@@ -187,9 +187,9 @@ async def ask_delete_ex(call: CallbackQuery, state: FSMContext):
 
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="Удалить", callback_data=f"del_{eid}")],
-        [InlineKeyboardButton(text="← назад", callback_data="show_ex_list")]
+        [InlineKeyboardButton(text="← К списку", callback_data="show_ex_list")]
     ])
-    await safe_edit(call, f"Удалить упражнение «{row[0]}»?", kb)
+    await safe_edit(call, f"Упражнение «{row[0]}»", kb)
 
 @router.callback_query(F.data.startswith("del_"))
 async def confirm_delete_ex(call: CallbackQuery, state: FSMContext):
@@ -208,7 +208,7 @@ async def yes_delete_ex(call: CallbackQuery, state: FSMContext):
     try:
         eid = int(call.data.split("_")[1])
     except (IndexError, ValueError):
-        await safe_edit(call, "Ошибка. Открой список заново.", back_kb("add_menu"))
+        await show_ex_list(call, state)
         return
 
     cur.execute("SELECT user_id FROM exercises WHERE id=?", (eid,))
@@ -419,13 +419,17 @@ async def process_period(message: Message, state: FSMContext):
 
     await try_delete(message)
 
-    if " - " in text:
-        parts = text.split(" - ")
+    normalized = text.replace("—", " - ").replace("–", " - ")
+    if "-" in normalized and " - " not in normalized:
+        normalized = normalized.replace("-", " - ")
+
+    if " - " in normalized:
+        parts = [p.strip() for p in normalized.split(" - ") if p.strip()]
         if len(parts) != 2:
             await message.answer("Неверный формат.", reply_markup=back_kb("memory"), parse_mode="HTML")
             await state.clear()
             return
-        d1, d2 = parts[0].strip(), parts[1].strip()
+        d1, d2 = parts[0], parts[1]
         chunks = build_memory_text(uid, d1, d2)
     else:
         chunks = build_memory_text(uid, text)
