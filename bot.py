@@ -8,9 +8,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
 
-BOT_TOKEN = os.getenv("BOT_TOKEN")
-if not BOT_TOKEN:
-    raise RuntimeError("Задай переменную окружения BOT_TOKEN")
+BOT_TOKEN = "9096655685:AAEHfrNVxhY-2t61P0jXQfPNqMO_0UdnkXE"
 
 DB_PATH = os.getenv("RAILWAY_VOLUME_MOUNT_PATH", ".")
 DB_FILE = os.path.join(DB_PATH, "gym.db")
@@ -131,7 +129,8 @@ async def save_ex_name(message: Message, state: FSMContext):
     rows = get_exercises(uid)
     buttons = [[InlineKeyboardButton(text=n, callback_data=f"ex_{e}")] for e, n in rows]
     buttons.append([InlineKeyboardButton(text="← назад", callback_data="back_add_menu")])
-    await message.answer("✅ Добавлено!\nСписок:", reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons), parse_mode="HTML")
+    await message.answer("✅ Добавлено!", parse_mode="HTML")
+    await message.answer("Список упражнений:", reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons), parse_mode="HTML")
     await state.clear()
 
 @router.callback_query(F.data == "show_ex_list")
@@ -154,7 +153,7 @@ async def back_add_menu(call: CallbackQuery, state: FSMContext):
         [InlineKeyboardButton(text="Список", callback_data="show_ex_list")],
         [InlineKeyboardButton(text="← назад", callback_data="back_main")]
     ])
-    await safe_edit(call, "Меню упражнений:", kb)
+    await safe_edit(call, "Нажмите «Добавить» для добавления упражнений...", kb)
 
 @router.callback_query(F.data.startswith("ex_"))
 async def ask_delete_ex(call: CallbackQuery, state: FSMContext):
