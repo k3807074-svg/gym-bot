@@ -135,7 +135,9 @@ async def prog_create(call: CallbackQuery, state: FSMContext):
 async def prog_save_name(message: Message, state: FSMContext):
     cur.execute("INSERT INTO programs (user_id, name) VALUES (?, ?)", (message.from_user.id, message.text))
     conn.commit()
-    await message.delete()
+    try: await message.delete()
+    except: pass
+    
     await message.answer("✅ Программа создана!", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📋 К программам", callback_data="menu_programs")]
     ]))
@@ -173,7 +175,7 @@ async def prog_delete(call: CallbackQuery):
     conn.commit()
     await programs_menu(call)
 
-# --- Добавление упражнения в программу ---
+# --- Добавление упражнения ---
 @router.callback_query(F.data.startswith("prog_ex_add_"))
 async def prog_ex_add(call: CallbackQuery, state: FSMContext):
     pid = int(call.data.split("_")[3])
@@ -184,7 +186,8 @@ async def prog_ex_add(call: CallbackQuery, state: FSMContext):
 @router.message(Form.prog_ex_name)
 async def prog_ex_save_name(message: Message, state: FSMContext):
     await state.update_data(ex_name=message.text)
-    await message.delete()
+    try: await message.delete()
+    except: pass
     await message.answer("Введи количество подходов (целое число, например, 3):")
     await state.set_state(Form.prog_ex_sets)
 
@@ -195,7 +198,8 @@ async def prog_ex_save_sets(message: Message, state: FSMContext):
         await message.answer("❌ Ошибка! Введи целое положительное число (например, 3):")
         return
     await state.update_data(ex_sets=sets)
-    await message.delete()
+    try: await message.delete()
+    except: pass
     await message.answer("Введи количество повторений (например, 10 или 8-12):")
     await state.set_state(Form.prog_ex_reps)
 
@@ -205,9 +209,9 @@ async def prog_ex_save_reps(message: Message, state: FSMContext):
     cur.execute("INSERT INTO program_exercises (program_id, name, target_sets, target_reps) VALUES (?, ?, ?, ?)",
                 (data['prog_id'], data['ex_name'], data['ex_sets'], message.text))
     conn.commit()
-    await message.delete()
+    try: await message.delete()
+    except: pass
     
-    # Вызываем функцию просмотра программы с помощью callback
     class DummyCall:
         def __init__(self, msg, data):
             self.message = msg
@@ -216,7 +220,7 @@ async def prog_ex_save_reps(message: Message, state: FSMContext):
     await prog_view(DummyCall(message, f"prog_view_{data['prog_id']}"))
     await state.clear()
 
-# --- Редактирование упражнения ---
+# --- Редактирование ---
 @router.callback_query(F.data.startswith("prog_ex_edit_"))
 async def prog_ex_edit(call: CallbackQuery):
     eid = int(call.data.split("_")[3])
@@ -250,7 +254,8 @@ async def edit_name_save(message: Message, state: FSMContext):
     data = await state.get_data()
     cur.execute("UPDATE program_exercises SET name=? WHERE id=?", (message.text, data['edit_eid']))
     conn.commit()
-    await message.delete()
+    try: await message.delete()
+    except: pass
     await message.answer("✅ Название обновлено!", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="К программам", callback_data="menu_programs")]]))
     await state.clear()
 
@@ -263,7 +268,8 @@ async def edit_sets_save(message: Message, state: FSMContext):
     data = await state.get_data()
     cur.execute("UPDATE program_exercises SET target_sets=? WHERE id=?", (sets, data['edit_eid']))
     conn.commit()
-    await message.delete()
+    try: await message.delete()
+    except: pass
     await message.answer("✅ Подходы обновлены!", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="К программам", callback_data="menu_programs")]]))
     await state.clear()
 
@@ -272,7 +278,8 @@ async def edit_reps_save(message: Message, state: FSMContext):
     data = await state.get_data()
     cur.execute("UPDATE program_exercises SET target_reps=? WHERE id=?", (message.text, data['edit_eid']))
     conn.commit()
-    await message.delete()
+    try: await message.delete()
+    except: pass
     await message.answer("✅ Повторения обновлены!", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="К программам", callback_data="menu_programs")]]))
     await state.clear()
 
@@ -305,7 +312,8 @@ async def wk_new(call: CallbackQuery):
     progs = cur.fetchall()
     
     if not progs:
-        await safe_edit(call, "У тебя нет программ. Создай программу сначала.", back_kb("menu_programs"))
+        # ИСПРАВЛЕНО: Теперь кнопка возвращает в главное меню
+        await safe_edit(call, "У тебя нет программ. Создай программу сначала.", back_kb("main"))
         return
         
     kb = [[InlineKeyboardButton(text=name, callback_data=f"wk_start_{pid}")] for pid, name in progs]
@@ -389,7 +397,8 @@ async def wk_set_weight(message: Message, state: FSMContext):
         await message.answer("❌ Ошибка! Введи положительное число (например, 50 или 2.5):")
         return
     await state.update_data(weight=weight)
-    await message.delete()
+    try: await message.delete()
+    except: pass
     await message.answer("Введи <b>количество повторений</b>:", parse_mode="HTML")
     await state.set_state(Form.workout_reps)
 
@@ -408,9 +417,9 @@ async def wk_set_reps(message: Message, state: FSMContext):
     cur.execute("INSERT INTO workout_sets (workout_id, exercise_name, set_number, weight, reps) VALUES (?, ?, ?, ?, ?)",
                 (data['wid'], data['ex_name'], set_num, data['weight'], reps))
     conn.commit()
-    await message.delete()
+    try: await message.delete()
+    except: pass
     
-    # Вместо вызова функции напрямую, мы эмулируем нажатие кнопки через фейковый объект
     class DummyCall:
         def __init__(self, msg, data):
             self.message = msg
