@@ -50,7 +50,6 @@ async def safe_edit(call: CallbackQuery, text: str, reply_markup=None):
         except: pass
         await call.message.answer(text, reply_markup=reply_markup, parse_mode="HTML")
 
-# Формат таблицы
 def format_table(date, records_for_date):
     text = f"📅 <b>{date}</b>\n\n<pre>"
     text += f"{'Упражнение':<12} | {'Подх':<4} | {'Повт':<4} | {'Вес':<4}\n"
@@ -70,7 +69,7 @@ def format_table(date, records_for_date):
     text += "</pre>"
     return text
 
-# ================= ОСНОВНЫЕ ХЕНДЛЕРЫ =================
+# ================= ГЛАВНОЕ МЕНЮ =================
 @router.message(CommandStart())
 async def start(message: Message, state: FSMContext):
     await state.clear()
@@ -91,7 +90,7 @@ async def back_main(call: CallbackQuery, state: FSMContext):
     await state.clear()
     await safe_edit(call, "Привет! Выбери, что тебе нужно.", main_menu_kb())
 
-# ================= ПРОГРАММЫ / УПРАЖНЕНИЯ =================
+# ================= УПРАЖНЕНИЯ =================
 @router.callback_query(F.data == "add_ex")
 async def add_ex_menu(call: CallbackQuery, state: FSMContext):
     await state.clear()
@@ -116,13 +115,13 @@ async def save_ex_name(message: Message, state: FSMContext):
     try: await message.delete()
     except: pass
     
-    # Сразу показываем список
+    # Принудительно запрашиваем список из БД
     cur.execute("SELECT id, name FROM exercises WHERE user_id=?", (uid,))
     rows = cur.fetchall()
-    buttons = [[InlineKeyboardButton(text=name, callback_data=f"ex_{eid}")] for eid, name in rows]
+    buttons = [[InlineKeyboardButton(text=n, callback_data=f"ex_{e}")] for e, n in rows]
     buttons.append([InlineKeyboardButton(text="← назад", callback_data="back_add_menu")])
     
-    await message.answer(f"✅ Упражнение «{name}» добавлено!\n\nСписок ваших упражнений:", 
+    await message.answer(f"✅ Упражнение «{name}» добавлено!\n\nСписок:", 
                          reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons), parse_mode="HTML")
     await state.clear()
 
@@ -172,6 +171,7 @@ async def yes_delete_ex(call: CallbackQuery):
     cur.execute("DELETE FROM exercises WHERE id=?", (eid,))
     cur.execute("DELETE FROM records WHERE exercise_id=?", (eid,))
     conn.commit()
+    # Принудительно обновляем список
     await show_ex_list(call)
 
 # ================= ТРЕНИРОВКА =================
@@ -184,6 +184,12 @@ async def start_workout(call: CallbackQuery, state: FSMContext):
 async def process_date(message: Message, state: FSMContext):
     uid = message.from_user.id
     date_str = message.text.strip()
+    
+    # Простая проверка на наличие точек (чтобы отсеять мусор)
+    if date_str.count(".") != 2:
+        await message.answer("Неверный формат. Введи дату как хх.хх.хххх (например, 28.11.2026)")
+        return
+        
     try: await message.delete()
     except: pass
     
@@ -229,7 +235,7 @@ async def process_set(message: Message, state: FSMContext):
     text = message.text.strip()
     
     if text.count("/") != 2:
-        await message.answer("Неверный формат. Введи три числа через слэш (подход/повторения/вес). Например: 1/14/23", parse_mode="HTML")
+        await message.answer("Неверный формат. Введи три числа через слэш (подход/повторения/вес). Например: 1/14/23")
         return
         
     user_data = await state.get_data()
@@ -298,6 +304,7 @@ async def save_workout(call: CallbackQuery, state: FSMContext):
     
     await state.clear()
     
+    # СРАЗУ ЗАГРУЖАЕМ СПИСОК ИЗ БАЗЫ
     cur.execute("SELECT id, name FROM exercises WHERE user_id=?", (uid,))
     rows = cur.fetchall()
     buttons = [[InlineKeyboardButton(text=name, callback_data=f"pick_{eid2}_{date_str}")] for eid2, name in rows]
@@ -342,7 +349,6 @@ async def mem_all(call: CallbackQuery):
     if full_text:
         await safe_edit(call, full_text.strip(), back_kb("memory"))
 
-# ИСПРАВЛЕНО: Теперь тут проверка ввода и вывод ошибки
 @router.callback_query(F.data == "mem_date")
 async def mem_date(call: CallbackQuery, state: FSMContext):
     await safe_edit(call, "Укажите дату (например, 28.11.2026) или период (28.11.2026 - 29.11.2026)", back_kb("memory"))
@@ -369,7 +375,6 @@ async def process_period(message: Message, state: FSMContext):
         
     rows = cur.fetchall()
     
-    # Если ничего нет, бот больше не молчит, а пишет сообщение
     if not rows:
         await message.answer("Записей за этот период нет.", reply_markup=back_kb("memory"), parse_mode="HTML")
         await state.clear()
