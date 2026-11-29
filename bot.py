@@ -41,14 +41,17 @@ def main_menu_kb():
 def back_kb(target="main"):
     return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="← назад", callback_data=f"back_{target}")]])
 
+async def try_delete(msg):
+    try:
+        await msg.delete()
+    except Exception:
+        pass
+
 async def safe_edit(call: CallbackQuery, text: str, reply_markup=None):
     try:
         await call.message.edit_text(text, reply_markup=reply_markup, parse_mode="HTML")
     except Exception:
-        try:
-            await call.message.delete()
-        except Exception:
-            pass
+        await try_delete(call.message)
         await call.message.answer(text, reply_markup=reply_markup, parse_mode="HTML")
 
 def get_exercises(uid):
@@ -107,6 +110,7 @@ async def add_ex_menu(call: CallbackQuery, state: FSMContext):
 
 @router.callback_query(F.data == "do_add_ex")
 async def do_add_ex(call: CallbackQuery, state: FSMContext):
+    await state.clear()
     await safe_edit(call, "Напишите ниже название вашего упражнения...", back_kb("add_menu"))
     await state.set_state(Form.waiting_exercise_name)
 
@@ -121,16 +125,15 @@ async def save_ex_name(message: Message, state: FSMContext):
     name = message.text.strip()
     cur.execute("INSERT INTO exercises (user_id, name) VALUES (?, ?)", (uid, name))
     conn.commit()
-    try:
-        await message.delete()
-    except Exception:
-        pass
+
+    await try_delete(message)
 
     rows = get_exercises(uid)
     buttons = [[InlineKeyboardButton(text=n, callback_data=f"ex_{e}")] for e, n in rows]
     buttons.append([InlineKeyboardButton(text="← назад", callback_data="back_add_menu")])
-    await message.answer("✅ Добавлено!", parse_mode="HTML")
-    await message.answer("Список упражнений:", reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons), parse_mode="HTML")
+    await message.answer("✅ Добавлено!\nСписок упражнений:",
+                         reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+                         parse_mode="HTML")
     await state.clear()
 
 @router.callback_query(F.data == "show_ex_list")
@@ -204,10 +207,7 @@ async def process_date(message: Message, state: FSMContext):
         await message.answer("Неверный формат. Введи дату как хх.хх.хххх:")
         return
 
-    try:
-        await message.delete()
-    except Exception:
-        pass
+    await try_delete(message)
 
     rows = get_exercises(uid)
     if not rows:
@@ -283,10 +283,7 @@ async def process_set(message: Message, state: FSMContext):
         cur.execute("INSERT INTO records (user_id, exercise_id, date, sets) VALUES (?, ?, ?, ?)", (uid, eid, date_str, new_sets))
     conn.commit()
 
-    try:
-        await message.delete()
-    except Exception:
-        pass
+    await try_delete(message)
 
     cur.execute("SELECT name FROM exercises WHERE id=?", (eid,))
     row = cur.fetchone()
@@ -384,10 +381,12 @@ async def mem_date(call: CallbackQuery, state: FSMContext):
 async def process_period(message: Message, state: FSMContext):
     uid = message.from_user.id
     text = message.text.strip() if message.text else ""
-    try:
-        await message.delete()
-    except Exception:
-        pass
+
+    if not text:
+        await message.answer("Пришли дату или период текстом.")
+        return
+
+    await try_delete(message)
 
     if " - " in text:
         parts = text.split(" - ")
