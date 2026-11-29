@@ -58,6 +58,21 @@ def get_exercises(uid):
     cur.execute("SELECT id, name FROM exercises WHERE user_id=?", (uid,))
     return cur.fetchall()
 
+def parse_pick(data):
+    """pick_{eid}_{date} -> (eid, date) или (None, None)"""
+    parts = data.split("_", 2)
+    if len(parts) < 3:
+        return None, None
+    try:
+        eid = int(parts[1])
+    except ValueError:
+        return None, None
+    return eid, parts[2]
+
+def parse_date_tail(prefix, data):
+    """Для save_workout_{date} и back_to_ex_list_{date}"""
+    return data[len(prefix):] if data.startswith(prefix) else ""
+
 def format_table(date, records_for_date):
     text = f"📅 <b>{date}</b>\n\n<pre>"
     text += f"{'Упражнение':<12} | {'Подх':<4} | {'Повт':<4} | {'Вес':<4}\n"
@@ -246,19 +261,16 @@ async def process_date(message: Message, state: FSMContext):
         await state.clear()
         return
 
-    await state.update_data(date=date_str)
-    buttons = [[InlineKeyboardButton(text=name, callback_data=f"pick_{eid}")] for eid, name in rows]
+    buttons = [[InlineKeyboardButton(text=name, callback_data=f"pick_{eid}_{date_str}")] for eid, name in rows]
     buttons.append([InlineKeyboardButton(text="← назад", callback_data="back_main")])
     await message.answer("Выберите упражнение...", reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons), parse_mode="HTML")
-    await state.set_state(None)
+    await state.clear()
 
 @router.callback_query(F.data.startswith("pick_"))
 async def pick_exercise(call: CallbackQuery, state: FSMContext):
     uid = call.from_user.id
-    eid = int(call.data.split("_")[1])
-    user_data = await state.get_data()
-    date_str = user_data.get("date")
-    if not date_str:
+    eid, date_str = parse_pick(call.data)
+    if not eid or not date_str:
         await safe_edit(call, "Сессия истекла, начни заново.", back_kb("main"))
         return
 
@@ -280,8 +292,8 @@ async def pick_exercise(call: CallbackQuery, state: FSMContext):
         existing_text = "Прошлые записи:\n" + "\n".join(lines) + "\n\n"
 
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="Готово", callback_data="save_workout")],
-        [InlineKeyboardButton(text="← назад", callback_data="back_to_ex_list")]
+        [InlineKeyboardButton(text="Готово", callback_data=f"save_workout_{date_str}")],
+        [InlineKeyboardButton(text="← назад", callback_data=f"back_to_ex_list_{date_str}")]
     ])
     await safe_edit(call, f"{existing_text}Введи подход/повторения/вес (например, 1/14/23):", kb)
     await state.set_state(Form.waiting_set)
@@ -322,34 +334,28 @@ async def process_set(message: Message, state: FSMContext):
 
     lines = [f"{i+1}) {s}" for i, s in enumerate(new_sets.split("|"))]
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="Готово", callback_data="save_workout")],
-        [InlineKeyboardButton(text="← назад", callback_data="back_to_ex_list")]
+        [InlineKeyboardButton(text="Готово", callback_data=f"save_workout_{date_str}")],
+        [InlineKeyboardButton(text="← назад", callback_data=f"back_to_ex_list_{date_str}")]
     ])
     await message.answer(f"{ex_name}\n\n" + "\n".join(lines) + "\n\nВведи следующий подход или нажми Готово.", reply_markup=kb, parse_mode="HTML")
 
-@router.callback_query(F.data == "back_to_ex_list")
+@router.callback_query(F.data.startswith("back_to_ex_list_"))
 async def back_to_ex_list(call: CallbackQuery, state: FSMContext):
-    user_data = await state.get_data()
-    date_str = user_data.get("date")
+    date_str = parse_date_tail("back_to_ex_list_", call.data)
     await state.clear()
-    if date_str:
-        await state.update_data(date=date_str)
     uid = call.from_user.id
     rows = get_exercises(uid)
-    buttons = [[InlineKeyboardButton(text=name, callback_data=f"pick_{eid}")] for eid, name in rows]
+    buttons = [[InlineKeyboardButton(text=name, callback_data=f"pick_{eid}_{date_str}")] for eid, name in rows]
     buttons.append([InlineKeyboardButton(text="← назад", callback_data="back_main")])
     await safe_edit(call, "Выберите упражнение...", InlineKeyboardMarkup(inline_keyboard=buttons))
 
-@router.callback_query(F.data == "save_workout")
+@router.callback_query(F.data.startswith("save_workout_"))
 async def save_workout(call: CallbackQuery, state: FSMContext):
-    user_data = await state.get_data()
-    date_str = user_data.get("date")
+    date_str = parse_date_tail("save_workout_", call.data)
     await state.clear()
-    if date_str:
-        await state.update_data(date=date_str)
     uid = call.from_user.id
     rows = get_exercises(uid)
-    buttons = [[InlineKeyboardButton(text=name, callback_data=f"pick_{eid}")] for eid, name in rows]
+    buttons = [[InlineKeyboardButton(text=name, callback_data=f"pick_{eid}_{date_str}")] for eid, name in rows]
     buttons.append([InlineKeyboardButton(text="← назад", callback_data="back_main")])
     await safe_edit(call, "✅ Сохранено!\nВыберите следующее упражнение...", InlineKeyboardMarkup(inline_keyboard=buttons))
 
