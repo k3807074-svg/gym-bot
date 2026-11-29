@@ -123,6 +123,13 @@ async def save_ex_name(message: Message, state: FSMContext):
         return
 
     name = message.text.strip()
+
+    cur.execute("SELECT id FROM exercises WHERE user_id=? AND name=?", (uid, name))
+    if cur.fetchone():
+        await message.answer("Такое упражнение уже есть.")
+        await state.clear()
+        return
+
     cur.execute("INSERT INTO exercises (user_id, name) VALUES (?, ?)", (uid, name))
     conn.commit()
 
@@ -142,7 +149,11 @@ async def show_ex_list(call: CallbackQuery, state: FSMContext):
     uid = call.from_user.id
     rows = get_exercises(uid)
     if not rows:
-        await safe_edit(call, "Здесь пока что ничего нет.", back_kb("add_menu"))
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Добавить", callback_data="do_add_ex")],
+            [InlineKeyboardButton(text="← назад", callback_data="back_add_menu")]
+        ])
+        await safe_edit(call, "Здесь пока что ничего нет.", kb)
     else:
         buttons = [[InlineKeyboardButton(text=name, callback_data=f"ex_{eid}")] for eid, name in rows]
         buttons.append([InlineKeyboardButton(text="← назад", callback_data="back_add_menu")])
@@ -161,12 +172,24 @@ async def back_add_menu(call: CallbackQuery, state: FSMContext):
 @router.callback_query(F.data.startswith("ex_"))
 async def ask_delete_ex(call: CallbackQuery, state: FSMContext):
     await state.clear()
-    eid = int(call.data.split("_")[1])
+    uid = call.from_user.id
+    try:
+        eid = int(call.data.split("_")[1])
+    except (IndexError, ValueError):
+        await safe_edit(call, "Ошибка. Открой список заново.", back_kb("add_menu"))
+        return
+
+    cur.execute("SELECT name FROM exercises WHERE id=? AND user_id=?", (eid, uid))
+    row = cur.fetchone()
+    if not row:
+        await show_ex_list(call, state)
+        return
+
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="Удалить", callback_data=f"del_{eid}")],
         [InlineKeyboardButton(text="← назад", callback_data="show_ex_list")]
     ])
-    await safe_edit(call, "Удалить это упражнение?", kb)
+    await safe_edit(call, f"Удалить упражнение «{row[0]}»?", kb)
 
 @router.callback_query(F.data.startswith("del_"))
 async def confirm_delete_ex(call: CallbackQuery, state: FSMContext):
@@ -182,13 +205,21 @@ async def confirm_delete_ex(call: CallbackQuery, state: FSMContext):
 async def yes_delete_ex(call: CallbackQuery, state: FSMContext):
     await state.clear()
     uid = call.from_user.id
-    eid = int(call.data.split("_")[1])
+    try:
+        eid = int(call.data.split("_")[1])
+    except (IndexError, ValueError):
+        await safe_edit(call, "Ошибка. Открой список заново.", back_kb("add_menu"))
+        return
+
     cur.execute("SELECT user_id FROM exercises WHERE id=?", (eid,))
     row = cur.fetchone()
-    if row and row[0] == uid:
-        cur.execute("DELETE FROM exercises WHERE id=?", (eid,))
-        cur.execute("DELETE FROM records WHERE exercise_id=?", (eid,))
-        conn.commit()
+    if not row or row[0] != uid:
+        await show_ex_list(call, state)
+        return
+
+    cur.execute("DELETE FROM exercises WHERE id=?", (eid,))
+    cur.execute("DELETE FROM records WHERE exercise_id=?", (eid,))
+    conn.commit()
     await show_ex_list(call, state)
 
 # ================= ТРЕНИРОВКА =================
