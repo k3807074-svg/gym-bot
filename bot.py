@@ -18,7 +18,7 @@ dp = Dispatcher(storage=MemoryStorage())
 router = Router()
 dp.include_router(router)
 
-# База данных
+# ================= БАЗА ДАННЫХ =================
 conn = sqlite3.connect(DB_FILE, check_same_thread=False)
 cur = conn.cursor()
 cur.execute("""CREATE TABLE IF NOT EXISTS exercises (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, name TEXT)""")
@@ -42,12 +42,15 @@ def main_menu_kb():
 def back_kb(target="main"):
     return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="← назад", callback_data=f"back_{target}")]])
 
+# ИСПРАВЛЕНО: Добавлен parse_mode="HTML" везде
 async def safe_edit(call: CallbackQuery, text: str, reply_markup=None):
     try:
         await call.message.edit_text(text, reply_markup=reply_markup, parse_mode="HTML")
     except Exception:
-        try: await call.message.delete()
-        except: pass
+        try:
+            await call.message.delete()
+        except Exception:
+            pass
         await call.message.answer(text, reply_markup=reply_markup, parse_mode="HTML")
 
 def format_table(date, records_for_date):
@@ -118,14 +121,13 @@ async def save_ex_name(message: Message, state: FSMContext):
     try: await message.delete()
     except: pass
     
-    # Сразу показываем список упражнений
     cur.execute("SELECT id, name FROM exercises WHERE user_id=?", (uid,))
     rows = cur.fetchall()
     buttons = [[InlineKeyboardButton(text=name, callback_data=f"ex_{eid}")] for eid, name in rows]
     buttons.append([InlineKeyboardButton(text="← назад", callback_data="back_add_menu")])
     
     await message.answer(f"✅ Упражнение «{name}» добавлено!\n\nСписок ваших упражнений:", 
-                         reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
+                         reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons), parse_mode="HTML")
     await state.clear()
 
 @router.callback_query(F.data == "show_ex_list")
@@ -191,14 +193,13 @@ async def process_date(message: Message, state: FSMContext):
     cur.execute("SELECT id, name FROM exercises WHERE user_id=?", (uid,))
     rows = cur.fetchall()
     if not rows:
-        await message.answer("У вас нет упражнений. Сначала добавьте их.", reply_markup=back_kb("main"))
+        await message.answer("У вас нет упражнений. Сначала добавьте их.", reply_markup=back_kb("main"), parse_mode="HTML")
         await state.clear()
         return
     
-    # Передаем дату в кнопку
     buttons = [[InlineKeyboardButton(text=name, callback_data=f"pick_{eid}_{date_str}")] for eid, name in rows]
     buttons.append([InlineKeyboardButton(text="← назад", callback_data="back_main")])
-    await message.answer("Выберите упражнение...", reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
+    await message.answer("Выберите упражнение...", reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons), parse_mode="HTML")
     await state.clear()
 
 @router.callback_query(F.data.startswith("pick_"))
@@ -210,7 +211,6 @@ async def pick_exercise(call: CallbackQuery, state: FSMContext):
     
     await state.update_data(exercise_id=eid, date=date_str, current_sets=[])
     
-    # Всегда подгружаем старые записи из базы
     cur.execute("SELECT sets FROM records WHERE user_id=? AND exercise_id=? AND date=?", (uid, eid, date_str))
     existing_record = cur.fetchone()
     existing_text = ""
@@ -232,7 +232,7 @@ async def process_set(message: Message, state: FSMContext):
     text = message.text.strip()
     
     if text.count("/") != 2:
-        await message.answer("Неверный формат. Введи три числа через слэш (подход/повторения/вес). Например: 1/14/23")
+        await message.answer("Неверный формат. Введи три числа через слэш (подход/повторения/вес). Например: 1/14/23", parse_mode="HTML")
         return
         
     user_data = await state.get_data()
@@ -249,7 +249,6 @@ async def process_set(message: Message, state: FSMContext):
     row = cur.fetchone()
     ex_name = row[0] if row else "Упражнение"
     
-    # Показываем старые из базы + новые из этой сессии
     cur.execute("SELECT sets FROM records WHERE user_id=? AND exercise_id=? AND date=?", (uid, eid, date_str))
     existing_record = cur.fetchone()
     full_sets_list = []
@@ -265,7 +264,7 @@ async def process_set(message: Message, state: FSMContext):
         [InlineKeyboardButton(text="← назад", callback_data=f"back_to_ex_list_{date_str}")]
     ])
     
-    await message.answer(f"Упражнение: {ex_name}\n\n{sets_text}\n\nВведи следующий подход или нажми Сохранить.", reply_markup=kb)
+    await message.answer(f"Упражнение: {ex_name}\n\n{sets_text}\n\nВведи следующий подход или нажми Сохранить.", reply_markup=kb, parse_mode="HTML")
 
 @router.callback_query(F.data.startswith("back_to_ex_list_"))
 async def back_to_ex_list(call: CallbackQuery, state: FSMContext):
@@ -273,7 +272,6 @@ async def back_to_ex_list(call: CallbackQuery, state: FSMContext):
     date_str = call.data.replace("back_to_ex_list_", "")
     uid = call.from_user.id
 
-    # Всегда заново достаем список из базы
     cur.execute("SELECT id, name FROM exercises WHERE user_id=?", (uid,))
     rows = cur.fetchall()
     buttons = [[InlineKeyboardButton(text=name, callback_data=f"pick_{eid}_{date_str}")] for eid, name in rows]
@@ -303,7 +301,6 @@ async def save_workout(call: CallbackQuery, state: FSMContext):
     
     await state.clear()
     
-    # Возвращаемся к списку упражнений с этой же датой
     cur.execute("SELECT id, name FROM exercises WHERE user_id=?", (uid,))
     rows = cur.fetchall()
     buttons = [[InlineKeyboardButton(text=name, callback_data=f"pick_{eid2}_{date_str}")] for eid2, name in rows]
@@ -362,7 +359,7 @@ async def process_period(message: Message, state: FSMContext):
     if " - " in text:
         parts = text.split(" - ")
         if len(parts) != 2:
-            await message.answer("Неверный формат.", reply_markup=back_kb("memory"))
+            await message.answer("Неверный формат.", reply_markup=back_kb("memory"), parse_mode="HTML")
             await state.clear()
             return
         d1, d2 = parts[0].strip(), parts[1].strip()
@@ -374,7 +371,8 @@ async def process_period(message: Message, state: FSMContext):
     rows = cur.fetchall()
     
     if not rows:
-        await message.answer("Записей за этот период нет.", reply_markup=back_kb("memory"))
+        # ИСПРАВЛЕНО: Отправляем сообщение с parse_mode="HTML", если ничего нет
+        await message.answer("Записей за этот период нет.", reply_markup=back_kb("memory"), parse_mode="HTML")
         await state.clear()
         return
 
@@ -388,13 +386,13 @@ async def process_period(message: Message, state: FSMContext):
     for date, records_list in dates_dict.items():
         table_text = format_table(date, records_list)
         if len(full_text) + len(table_text) > 4000:
-            await message.answer(full_text.strip(), reply_markup=back_kb("memory"))
+            await message.answer(full_text.strip(), reply_markup=back_kb("memory"), parse_mode="HTML")
             full_text = table_text + "\n\n"
         else:
             full_text += table_text + "\n\n"
     
     if full_text:
-        await message.answer(full_text.strip(), reply_markup=back_kb("memory"))
+        await message.answer(full_text.strip(), reply_markup=back_kb("memory"), parse_mode="HTML")
     
     await state.clear()
 
