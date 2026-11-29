@@ -101,16 +101,27 @@ def parse_int(val):
         return i if i > 0 else None
     except: return None
 
+# ================= ОБРАБОТКА КНОПКИ НАЗАД =================
+@router.callback_query(F.data.startswith("back_"))
+async def universal_back(call: CallbackQuery, state: FSMContext):
+    await state.clear()
+    target = call.data.split("_")[1]
+    
+    if target == "main":
+        await safe_edit(call, "👋 Главное меню:", main_menu())
+    elif target == "menu_programs":
+        await programs_menu(call)
+    elif target.startswith("prog_view"):
+        pid = int(target.split("_")[2])
+        await prog_view(call, pid)
+    elif target.startswith("workout"):
+        await workout_menu(call)
+
 # ================= ГЛАВНОЕ МЕНЮ =================
 @router.message(CommandStart())
 async def start(message: Message, state: FSMContext):
     await state.clear()
     await message.answer("👋 Привет! Это фитнес-бот.\nВыбери раздел:", reply_markup=main_menu())
-
-@router.callback_query(F.data == "back_main")
-async def back_main(call: CallbackQuery, state: FSMContext):
-    await state.clear()
-    await safe_edit(call, "👋 Главное меню:", main_menu())
 
 # ================= ПРОГРАММЫ =================
 @router.callback_query(F.data == "menu_programs")
@@ -144,8 +155,9 @@ async def prog_save_name(message: Message, state: FSMContext):
     await state.clear()
 
 @router.callback_query(F.data.startswith("prog_view_"))
-async def prog_view(call: CallbackQuery):
-    pid = int(call.data.split("_")[2])
+async def prog_view(call: CallbackQuery, pid=None):
+    if not pid:
+        pid = int(call.data.split("_")[2])
     cur.execute("SELECT name FROM programs WHERE id=?", (pid,))
     p_name = cur.fetchone()[0]
     
@@ -163,7 +175,7 @@ async def prog_view(call: CallbackQuery):
     
     kb.append([InlineKeyboardButton(text="➕ Добавить упражнение", callback_data=f"prog_ex_add_{pid}")])
     kb.append([InlineKeyboardButton(text="🗑 Удалить программу", callback_data=f"prog_del_{pid}")])
-    kb.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="menu_programs")])
+    kb.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="back_menu_programs")])
     
     await safe_edit(call, text, InlineKeyboardMarkup(inline_keyboard=kb))
 
@@ -212,12 +224,10 @@ async def prog_ex_save_reps(message: Message, state: FSMContext):
     try: await message.delete()
     except: pass
     
-    class DummyCall:
-        def __init__(self, msg, data):
-            self.message = msg
-            self.from_user = msg.from_user
-            self.data = data
-    await prog_view(DummyCall(message, f"prog_view_{data['prog_id']}"))
+    # Возвращаемся в программу
+    await message.answer("✅ Упражнение добавлено!", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="К программе", callback_data=f"prog_view_{data['prog_id']}")]
+    ]))
     await state.clear()
 
 # --- Редактирование ---
@@ -229,7 +239,7 @@ async def prog_ex_edit(call: CallbackQuery):
         [InlineKeyboardButton(text="Изменить подходы", callback_data=f"ex_ed_sets_{eid}")],
         [InlineKeyboardButton(text="Изменить повторения", callback_data=f"ex_ed_reps_{eid}")],
         [InlineKeyboardButton(text="❌ Удалить упражнение", callback_data=f"ex_del_{eid}")],
-        [InlineKeyboardButton(text="⬅️ Назад", callback_data="menu_programs")]
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data="back_menu_programs")]
     ])
     await safe_edit(call, "⚙️ Что хочешь изменить в упражнении?", kb)
 
@@ -312,7 +322,6 @@ async def wk_new(call: CallbackQuery):
     progs = cur.fetchall()
     
     if not progs:
-        # ИСПРАВЛЕНО: Теперь кнопка возвращает в главное меню
         await safe_edit(call, "У тебя нет программ. Создай программу сначала.", back_kb("main"))
         return
         
@@ -420,6 +429,10 @@ async def wk_set_reps(message: Message, state: FSMContext):
     try: await message.delete()
     except: pass
     
+    # Снова запрашиваем вес для следующего подхода (или завершаем)
+    await message.answer(f"✅ Подход {set_num} записан: {data['weight']} кг × {reps}")
+    
+    # Возвращаемся в карточку упражнения через отдельный вызов
     class DummyCall:
         def __init__(self, msg, data):
             self.message = msg
