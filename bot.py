@@ -1,7 +1,6 @@
 import asyncio
 import sqlite3
 import os
-import re
 from datetime import datetime
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
@@ -89,7 +88,6 @@ def main_menu():
 def back_kb(target="main"):
     return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data=f"back_{target}")]])
 
-# Валидация чисел
 def parse_float(val):
     try:
         val = val.replace(",", ".")
@@ -209,13 +207,13 @@ async def prog_ex_save_reps(message: Message, state: FSMContext):
     conn.commit()
     await message.delete()
     
-    # Возвращаемся к просмотру программы
-    class FakeCall:
+    # Вызываем функцию просмотра программы с помощью callback
+    class DummyCall:
         def __init__(self, msg, data):
             self.message = msg
             self.from_user = msg.from_user
             self.data = data
-    await prog_view(FakeCall(message, f"prog_view_{data['prog_id']}"))
+    await prog_view(DummyCall(message, f"prog_view_{data['prog_id']}"))
     await state.clear()
 
 # --- Редактирование упражнения ---
@@ -233,7 +231,8 @@ async def prog_ex_edit(call: CallbackQuery):
 
 @router.callback_query(F.data.startswith("ex_ed_"))
 async def ex_ed_router(call: CallbackQuery, state: FSMContext):
-    action, eid = call.data.split("_")[2], int(call.data.split("_")[3])
+    parts = call.data.split("_")
+    action, eid = parts[2], int(parts[3])
     await state.update_data(edit_eid=eid)
     
     if action == "name":
@@ -335,35 +334,37 @@ async def wk_view(call: CallbackQuery, wid):
     cur.execute("SELECT program_id, program_name, date FROM workouts WHERE id=?", (wid,))
     pid, p_name, date = cur.fetchone()
     
-    cur.execute("SELECT name FROM program_exercises WHERE program_id=?", (pid,))
-    exs = [row[0] for row in cur.fetchall()]
+    cur.execute("SELECT id, name FROM program_exercises WHERE program_id=?", (pid,))
+    exs = cur.fetchall()
     
     text = f"🏋️ <b>{p_name}</b> от {date}\n\n"
     kb = []
     
-    for ex_name in exs:
-        # Проверяем, есть ли подходы для этого упражнения
+    for ex_id, ex_name in exs:
         cur.execute("SELECT COUNT(*) FROM workout_sets WHERE workout_id=? AND exercise_name=?", (wid, ex_name))
         count = cur.fetchone()[0]
         
         if count > 0:
             text += f"✅ {ex_name} ({count} подх.)\n"
-            kb.append([InlineKeyboardButton(text=f"⚙️ {ex_name}", callback_data=f"wk_ex_{wid}_{ex_name}")])
+            kb.append([InlineKeyboardButton(text=f"⚙️ {ex_name}", callback_data=f"wk_ex_{wid}_{ex_id}")])
         else:
             text += f"⏳ {ex_name}\n"
-            kb.append([InlineKeyboardButton(text=f"▶️ {ex_name}", callback_data=f"wk_ex_{wid}_{ex_name}")])
+            kb.append([InlineKeyboardButton(text=f"▶️ {ex_name}", callback_data=f"wk_ex_{wid}_{ex_id}")])
             
     kb.append([InlineKeyboardButton(text="🏁 Завершить тренировку", callback_data=f"wk_finish_{wid}")])
     await safe_edit(call, text, InlineKeyboardMarkup(inline_keyboard=kb))
 
 @router.callback_query(F.data.startswith("wk_ex_"))
 async def wk_ex(call: CallbackQuery, state: FSMContext):
-    _, _, wid, ex_name = call.data.split("_", 3)
-    wid = int(wid)
+    parts = call.data.split("_")
+    wid = int(parts[2])
+    ex_id = int(parts[3])
     
-    await state.update_data(wid=wid, ex_name=ex_name)
+    cur.execute("SELECT name FROM program_exercises WHERE id=?", (ex_id,))
+    ex_name = cur.fetchone()[0]
     
-    # Показываем прошлый раз
+    await state.update_data(wid=wid, ex_name=ex_name, ex_id=ex_id)
+    
     cur.execute("""SELECT ws.set_number, ws.weight, ws.reps 
                    FROM workout_sets ws
                    JOIN workouts w ON ws.workout_id = w.id
@@ -374,7 +375,7 @@ async def wk_ex(call: CallbackQuery, state: FSMContext):
     hist_text = ""
     if history:
         hist_text = "📊 <b>Прошлый раз:</b>\n"
-        for s_num, w, r in history[-5:]: # Последние 5 подходов
+        for s_num, w, r in history[-5:]:
             hist_text += f"Подход {s_num}: {w} кг × {r}\n"
         hist_text += "\n"
 
@@ -401,7 +402,6 @@ async def wk_set_reps(message: Message, state: FSMContext):
         
     data = await state.get_data()
     
-    # Считаем номер подхода
     cur.execute("SELECT COUNT(*) FROM workout_sets WHERE workout_id=? AND exercise_name=?", (data['wid'], data['ex_name']))
     set_num = cur.fetchone()[0] + 1
     
@@ -410,13 +410,13 @@ async def wk_set_reps(message: Message, state: FSMContext):
     conn.commit()
     await message.delete()
     
-    # Возвращаемся к упражнению, чтобы добавить еще подходы
-    class FakeCall:
+    # Вместо вызова функции напрямую, мы эмулируем нажатие кнопки через фейковый объект
+    class DummyCall:
         def __init__(self, msg, data):
             self.message = msg
             self.from_user = msg.from_user
             self.data = data
-    await wk_ex(FakeCall(message, f"wk_ex_{data['wid']}_{data['ex_name']}"), state)
+    await wk_ex(DummyCall(message, f"wk_ex_{data['wid']}_{data['ex_id']}"), state)
 
 @router.callback_query(F.data.startswith("back_to_wk_"))
 async def back_to_wk(call: CallbackQuery, state: FSMContext):
@@ -448,7 +448,6 @@ async def history_menu(call: CallbackQuery):
         cur.execute("SELECT exercise_name, set_number, weight, reps FROM workout_sets WHERE workout_id=?", (wid,))
         sets = cur.fetchall()
         
-        # Группируем по упражнениям
         current_ex = ""
         for ex, num, w, r in sets:
             if ex != current_ex:
@@ -457,7 +456,6 @@ async def history_menu(call: CallbackQuery):
             text += f"     {num}) {w}кг × {r}\n"
         text += "\n"
 
-    # Отправляем частями, если длинно
     if len(text) > 4000:
         for i in range(0, len(text), 4000):
             await call.message.answer(text[i:i+4000], parse_mode="HTML")
