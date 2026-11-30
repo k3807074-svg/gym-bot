@@ -9,7 +9,6 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
 
 BOT_TOKEN = "9096655685:AAEHfrNVxhY-2t61P0jXQfPNqMO_0UdnkXE"
-
 DB_PATH = os.getenv("RAILWAY_VOLUME_MOUNT_PATH", ".")
 DB_FILE = os.path.join(DB_PATH, "gym.db")
 
@@ -18,6 +17,7 @@ dp = Dispatcher(storage=MemoryStorage())
 router = Router()
 dp.include_router(router)
 
+# Инициализация БД
 conn = sqlite3.connect(DB_FILE, check_same_thread=False, timeout=10)
 cur = conn.cursor()
 cur.execute("""CREATE TABLE IF NOT EXISTS exercises (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, name TEXT)""")
@@ -30,7 +30,7 @@ class Form(StatesGroup):
     waiting_set = State()
     waiting_period = State()
 
-# ================= КЛАВИАТУРЫ И УТИЛИТЫ =================
+# ================= КЛАВИАТУРЫ =================
 def main_menu_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="Начать тренировку", callback_data="start_workout")],
@@ -42,6 +42,7 @@ def main_menu_kb():
 def back_kb(target="main"):
     return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="← назад", callback_data=f"back_{target}")]])
 
+# ================= УТИЛИТЫ =================
 async def try_delete(msg):
     try:
         await msg.delete()
@@ -77,7 +78,7 @@ def format_table(date, records_for_date):
     text += "</pre>"
     return text
 
-# ================= МЕНЮ =================
+# ================= ГЛАВНОЕ МЕНЮ =================
 @router.message(CommandStart())
 async def start(message: Message, state: FSMContext):
     await state.clear()
