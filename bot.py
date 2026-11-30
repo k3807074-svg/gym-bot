@@ -134,14 +134,14 @@ async def save_ex_name(message: Message, state: FSMContext):
     cur.execute("INSERT INTO exercises (user_id, name) VALUES (?, ?)", (uid, name))
     conn.commit()
     
-    # Исправление: удаляем сообщение пользователя с названием
+    # ИСПРАВЛЕНИЕ: удаляем сообщение пользователя
     await try_delete(message)
 
     rows = get_exercises(uid)
     buttons = [[InlineKeyboardButton(text=n, callback_data=f"ex_{e}")] for e, n in rows]
     buttons.append([InlineKeyboardButton(text="← назад", callback_data="back_add_ex")])
     
-    # Отправляем новое сообщение, а не редактируем
+    # ИСПРАВЛЕНИЕ: отправляем новое сообщение, а не редактируем
     await message.answer(f"✅ «{name}» добавлено!\n\n<b>Твой список:</b>",
                          reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
                          parse_mode="HTML")
@@ -236,7 +236,7 @@ async def process_date(message: Message, state: FSMContext):
         await message.answer("Неверный формат. Введи дату как хх.хх.хххх:")
         return
 
-    # Исправление: удаляем сообщение пользователя с датой
+    # ИСПРАВЛЕНИЕ: удаляем сообщение с датой
     await try_delete(message)
     rows = get_exercises(uid)
     
@@ -248,7 +248,7 @@ async def process_date(message: Message, state: FSMContext):
     buttons = [[InlineKeyboardButton(text=name, callback_data=f"pick_{eid}_{date_str}")] for eid, name in rows]
     buttons.append([InlineKeyboardButton(text="Завершить тренировку", callback_data="back_main")])
     
-    # Отправляем новое сообщение
+    # ИСПРАВЛЕНИЕ: отправляем новое сообщение
     await message.answer("Выберите упражнение:", reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
     await state.clear()
 
